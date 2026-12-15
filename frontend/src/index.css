@@ -1,0 +1,69 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  body {
+    background-color: #080c14;
+    background-image:
+      radial-gradient(circle at 82% 18%, rgba(249, 115, 22, 0.16) 0%, transparent 42%),
+      radial-gradient(circle at 15% 80%, rgba(245, 158, 11, 0.10) 0%, transparent 45%),
+      radial-gradient(circle at 50% 0%, rgba(56, 189, 248, 0.06) 0%, transparent 50%),
+      linear-gradient(to right, rgba(255, 255, 255, 0.025) 1px, transparent 1px),
+      linear-gradient(to bottom, rgba(255, 255, 255, 0.025) 1px, transparent 1px);
+    background-size: 100% 100%, 100% 100%, 100% 100%, 44px 44px, 44px 44px;
+    background-attachment: fixed;
+    color: #f1f5f9;
+    font-family: 'Inter', system-ui, -apple-system, sans-serif;
+    min-height: 100vh;
+  }
+}
+
+@layer components {
+  .glass-panel {
+    @apply bg-[#0f1624]/75 backdrop-blur-2xl border border-white/10 shadow-[0_12px_40px_rgba(0,0,0,0.45)];
+  }
+
+  .glass-card {
+    @apply bg-[#131c2e]/70 backdrop-blur-xl border border-white/10 shadow-[0_6px_28px_rgba(0,0,0,0.35)] transition-all duration-200 hover:bg-[#19243a]/85 hover:border-amber-500/35 hover:shadow-[0_10px_32px_rgba(249,115,22,0.12)];
+  }
+
+  .glass-subtle {
+    @apply bg-white/[0.05] backdrop-blur-md border border-white/10;
+  }
+
+  .glass-input {
+    @apply bg-[#0b111d]/80 backdrop-blur-md border border-white/10 text-slate-100 placeholder:text-slate-400 focus:bg-[#101828] focus:outline-none focus:ring-2 focus:ring-amber-500/35 focus:border-amber-500/60;
+  }
+
+  .sunset-gradient-text {
+    @apply bg-gradient-to-r from-amber-300 via-orange-400 to-rose-400 bg-clip-text text-transparent;
+  }
+
+  .sunset-btn {
+    @apply bg-gradient-to-r from-amber-500 via-orange-500 to-rose-500 hover:from-amber-400 hover:via-orange-400 hover:to-rose-400 text-white font-bold shadow-[0_4px_20px_rgba(249,115,22,0.35)] transition-all;
+  }
+
+  .sunset-icon-box {
+    @apply bg-orange-500/15 border border-orange-500/30 text-amber-400;
+  }
+}
+
+/* Custom sleek scrollbar for dark mode */
+.custom-scrollbar::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+
+.custom-scrollbar::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.custom-scrollbar::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.14);
+  border-radius: 9999px;
+}
+
+.custom-scrollbar::-webkit-scrollbar-thumb:hover {
+  background: rgba(249, 115, 22, 0.45);
+}

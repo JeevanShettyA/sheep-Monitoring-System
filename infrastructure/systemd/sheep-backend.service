@@ -1,0 +1,23 @@
+[Unit]
+Description=Smart Sheep Monitoring Backend Service
+After=network.target postgresql.service mosquitto.service
+
+[Service]
+Type=simple
+User=pi
+WorkingDirectory=/home/pi/sheep-monitoring/backend
+Environment=NODE_ENV=production
+Environment=PORT=3001
+Environment=DATABASE_DRIVER=pg
+Environment=DATABASE_URL=postgresql://sheep_user:sheep_password@localhost:5432/sheep_monitoring
+Environment=MQTT_BROKER_URL=mqtt://localhost:1883
+ExecStart=/usr/bin/node dist/server.js
+Restart=always
+RestartSec=5
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=sheep-backend
+
+[Install]
+WantedBy=multi-user.target
+

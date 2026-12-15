@@ -1,0 +1,2 @@
+sheep_id,session_id,timestamp_utc,event_type,duration_seconds,intensity,confidence,observer_id,video_file,video_frame,notes
+

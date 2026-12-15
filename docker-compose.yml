@@ -1,0 +1,93 @@
+services:
+  # ==========================================
+  # 1. PostgreSQL Database
+  # ==========================================
+  postgres:
+    image: postgres:16-alpine
+    container_name: sheep_postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: sheep_user
+      POSTGRES_PASSWORD: sheep_password
+      POSTGRES_DB: sheep_monitoring
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U sheep_user -d sheep_monitoring"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  # ==========================================
+  # 2. Eclipse Mosquitto MQTT Broker
+  # ==========================================
+  mosquitto:
+    image: eclipse-mosquitto:2.0
+    container_name: sheep_mosquitto
+    restart: unless-stopped
+    ports:
+      - "1883:1883"
+    volumes:
+      - ./infrastructure/mosquitto/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+      - mosquitto_data:/mosquitto/data
+
+  # ==========================================
+  # 3. Node.js Backend Service
+  # ==========================================
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: sheep_backend
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      mosquitto:
+        condition: service_started
+    environment:
+      NODE_ENV: production
+      PORT: 3001
+      HOST: 0.0.0.0
+      DATABASE_URL: postgresql://sheep_user:sheep_password@postgres:5432/sheep_monitoring
+      DATABASE_DRIVER: pg
+      MQTT_BROKER_URL: mqtt://mosquitto:1883
+      JWT_SECRET: production-secret-key-sheep-monitoring-32chars
+      DEFAULT_FARM_TIMEZONE: Asia/Kolkata
+      ML_SERVICE_URL: http://ml-service:8000
+      ML_SERVICE_ENABLED: "true"
+    ports:
+      - "3001:3001"
+
+  # ==========================================
+  # 4. React Frontend (Nginx)
+  # ==========================================
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: sheep_frontend
+    restart: unless-stopped
+    depends_on:
+      - backend
+    ports:
+      - "80:80"
+
+  # ==========================================
+  # 5. Python ML Service (Optional)
+  # ==========================================
+  ml-service:
+    build:
+      context: ./ml-service
+      dockerfile: Dockerfile
+    container_name: sheep_ml_service
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
+
+volumes:
+  postgres_data:
+  mosquitto_data:
+
