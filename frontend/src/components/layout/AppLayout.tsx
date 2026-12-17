@@ -35,7 +35,7 @@ const navSections: NavSection[] = [
       { name: 'Overview', path: '/', icon: LayoutDashboard },
       { name: 'Sheep Herd', path: '/sheep', icon: Users },
       { name: 'Health Alerts', path: '/alerts', icon: AlertTriangle },
-      { name: 'Dataset', path: '/dataset', icon: Database },
+      { name: 'ML Dataset', path: '/dataset', icon: Database },
     ],
   },
 ];

@@ -329,6 +329,42 @@ export async function runMigrations() {
       ip_address TEXT,
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
+
+    CREATE TABLE IF NOT EXISTS ml_training_samples (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      device_serial TEXT NOT NULL,
+      sheep_tag TEXT NOT NULL,
+      ground_truth_label TEXT NOT NULL,
+      sequence_number INTEGER NOT NULL,
+      timestamp TIMESTAMPTZ NOT NULL,
+      accel_x DOUBLE PRECISION NOT NULL,
+      accel_y DOUBLE PRECISION NOT NULL,
+      accel_z DOUBLE PRECISION NOT NULL,
+      gyro_x DOUBLE PRECISION NOT NULL,
+      gyro_y DOUBLE PRECISION NOT NULL,
+      gyro_z DOUBLE PRECISION NOT NULL,
+      accel_magnitude DOUBLE PRECISION NOT NULL,
+      gyro_magnitude DOUBLE PRECISION NOT NULL,
+      movement_intensity DOUBLE PRECISION NOT NULL,
+      accel_std DOUBLE PRECISION NOT NULL DEFAULT 0,
+      gyro_std DOUBLE PRECISION NOT NULL DEFAULT 0,
+      jerk_g_s DOUBLE PRECISION NOT NULL DEFAULT 0,
+      pitch DOUBLE PRECISION NOT NULL DEFAULT 0,
+      roll DOUBLE PRECISION NOT NULL DEFAULT 0,
+      temperature_celsius DOUBLE PRECISION NOT NULL,
+      wifi_rssi INTEGER,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+    CREATE INDEX IF NOT EXISTS ml_samples_label_time_idx ON ml_training_samples (ground_truth_label, timestamp DESC);
+
+    CREATE TABLE IF NOT EXISTS saved_dataset_files (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      file_name TEXT NOT NULL,
+      file_path TEXT NOT NULL,
+      total_rows INTEGER NOT NULL,
+      label_summary TEXT NOT NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
   `;
 
   // Execute DDL split by statements

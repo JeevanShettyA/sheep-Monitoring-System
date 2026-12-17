@@ -1,2 +1,0 @@
-session_id,sheep_id,device_id,sampling_rate_hz,measured_mean_interval_ms,interval_jitter_std_ms,accel_saturation_count,gyro_saturation_count,flatline_detected,collar_inversion_detected,overall_quality_grade
-

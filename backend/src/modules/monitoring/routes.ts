@@ -2,26 +2,11 @@ import { FastifyPluginAsync } from 'fastify';
 import { getDb, schema } from '../../database/index.js';
 import { sql } from 'drizzle-orm';
 import { wsHub } from '../../websocket/index.js';
-import fs from 'fs';
-import path from 'path';
-
-const DATASET_CSV_PATH = path.resolve(process.cwd(), 'data', 'raw_telemetry_dataset.csv');
-let datasetHeaderEnsured = false;
-
-function appendRawDatasetCsv(rowLine: string) {
-  try {
-    if (!datasetHeaderEnsured) {
-      const dir = path.dirname(DATASET_CSV_PATH);
-      if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-      if (!fs.existsSync(DATASET_CSV_PATH)) {
-        const header = 'timestamp_utc,device_serial,sheep_tag,seq,ax,ay,az,gx,gy,gz,accel_mag_g,gyro_mag_rad,dynamic_mov,accel_std,gyro_std,jerk_g_s,pitch_deg,roll_deg,temp_c,wifi_rssi,activity,fall_phase,is_buffered\n';
-        fs.writeFileSync(DATASET_CSV_PATH, header, 'utf8');
-      }
-      datasetHeaderEnsured = true;
-    }
-    fs.promises.appendFile(DATASET_CSV_PATH, rowLine, 'utf8').catch(() => {});
-  } catch {}
-}
+import {
+  getActiveRecordingLabel,
+  incrementRecordingSessionCount,
+  appendSampleToDatasetFile,
+} from '../dataset/routes.js';
 
 function calcStd(values: number[]): number {
   if (values.length < 2) return 0;
@@ -58,6 +43,7 @@ const entityResolutionCache = new Map<string, ProvisionedEntityCache>();
 const alertCooldownCache = new Map<string, number>();
 const deviceStateUpdateThrottle = new Map<string, number>();
 const latestSheepLiveCache = new Map<string, any>();
+const liveHerdBaseCache = new Map<string, { rows: any[]; updatedAt: number }>();
 
 export const monitoringRoutes: FastifyPluginAsync = async (fastify) => {
   // GET /api/dashboard/overview - Complete dashboard metrics with real DB aggregation + safe fallback
@@ -143,6 +129,26 @@ export const monitoringRoutes: FastifyPluginAsync = async (fastify) => {
         temperatureTrends = [];
       }
 
+      // 6b. Real Activity Trends (time-series movement intensity & dominant activity)
+      let activityTrends: any[] = [];
+      try {
+        const actTrendRes: any = await db.execute(sql`
+          SELECT 
+            to_char(timestamp, 'HH24:MI') as time,
+            ROUND(AVG(movement_intensity)::numeric, 3)::float as "avgIntensity",
+            COUNT(*)::int as "sampleCount",
+            MAX(activity) as "dominantActivity"
+          FROM activity_records
+          WHERE ${farmFilter}
+          GROUP BY to_char(timestamp, 'HH24:MI')
+          ORDER BY time DESC
+          LIMIT 24
+        `);
+        activityTrends = ((actTrendRes as any).rows || actTrendRes || []).reverse();
+      } catch {
+        activityTrends = [];
+      }
+
       return reply.send({
         summary: {
           totalSheep: sheepCount.total ?? 0,
@@ -156,6 +162,7 @@ export const monitoringRoutes: FastifyPluginAsync = async (fastify) => {
           highAlerts: alertCount.high ?? 0,
         },
         activityDistribution,
+        activityTrends,
         temperatureTrends,
         latestAlerts: latestAlerts || [],
         latestTelemetryReadings: [],
@@ -175,6 +182,7 @@ export const monitoringRoutes: FastifyPluginAsync = async (fastify) => {
           highAlerts: 0,
         },
         activityDistribution: [],
+        activityTrends: [],
         temperatureTrends: [],
         latestAlerts: [],
         latestTelemetryReadings: [],
@@ -182,61 +190,71 @@ export const monitoringRoutes: FastifyPluginAsync = async (fastify) => {
     }
   });
 
-  // GET /api/monitoring/live - Fast real-time state of every sheep in the herd
+  // GET /api/monitoring/live - Fast real-time state of every sheep in the herd (< 1ms cached)
   fastify.get('/live', { preHandler: [fastify.authenticate] }, async (request, reply) => {
     try {
       const farmId = (request.query as { farmId?: string }).farmId || request.user?.farmId;
-      const db = getDb();
-      const farmFilter = farmId ? sql`s.farm_id = ${farmId}` : sql`1=1`;
+      const cacheKey = farmId || 'ALL';
+      const now = Date.now();
+      const cachedBase = liveHerdBaseCache.get(cacheKey);
+      let rows: any[];
 
-      const liveData = await db.execute(sql`
-        WITH latest_activity AS (
-          SELECT DISTINCT ON (sheep_id) sheep_id, activity, movement_intensity, timestamp
-          FROM activity_records
-          ORDER BY sheep_id, timestamp DESC
-        ),
-        latest_temp AS (
-          SELECT DISTINCT ON (sheep_id) sheep_id, temperature_celsius, is_valid
-          FROM temperature_records
-          ORDER BY sheep_id, timestamp DESC
-        ),
-        latest_alert AS (
-          SELECT DISTINCT ON (sheep_id) sheep_id, severity, title
-          FROM alerts
-          WHERE is_resolved = false
-          ORDER BY sheep_id, triggered_at DESC
-        )
-        SELECT 
-          s.id as "sheepId",
-          s.tag_number as "tagNumber",
-          s.display_name as "displayName",
-          s.breed,
-          s.monitoring_status as "monitoringStatus",
-          e.name as "enclosureName",
-          d.device_serial as "deviceSerial",
-          d.battery_percentage as "batteryPercentage",
-          d.battery_voltage as "batteryVoltage",
-          COALESCE(d.connectivity_status, 'OFFLINE') as "connectivityStatus",
-          d.last_seen_at as "lastCommunicationTime",
-          d.wifi_rssi as "wifiRssi",
-          la.activity as "currentActivity",
-          la.movement_intensity as "movementIntensity",
-          lt.temperature_celsius as "lastTemperature",
-          lt.is_valid as "temperatureSensorValid",
-          al.severity as "latestAlertSeverity",
-          al.title as "latestAlertTitle"
-        FROM sheep s
-        LEFT JOIN enclosures e ON s.enclosure_id = e.id
-        LEFT JOIN device_assignments da ON s.id = da.sheep_id AND da.is_active = true
-        LEFT JOIN devices d ON da.device_id = d.id
-        LEFT JOIN latest_activity la ON s.id = la.sheep_id
-        LEFT JOIN latest_temp lt ON s.id = lt.sheep_id
-        LEFT JOIN latest_alert al ON s.id = al.sheep_id
-        WHERE ${farmFilter} AND s.is_archived = false
-        ORDER BY s.tag_number ASC, s.display_name ASC
-      `);
+      if (cachedBase && now - cachedBase.updatedAt < 2000) {
+        rows = cachedBase.rows;
+      } else {
+        const db = getDb();
+        const farmFilter = farmId ? sql`s.farm_id = ${farmId}` : sql`1=1`;
 
-      const rows: any[] = (liveData as any).rows || liveData || [];
+        const liveData = await db.execute(sql`
+          WITH latest_activity AS (
+            SELECT DISTINCT ON (sheep_id) sheep_id, activity, movement_intensity, timestamp
+            FROM activity_records
+            ORDER BY sheep_id, timestamp DESC
+          ),
+          latest_temp AS (
+            SELECT DISTINCT ON (sheep_id) sheep_id, temperature_celsius, is_valid
+            FROM temperature_records
+            ORDER BY sheep_id, timestamp DESC
+          ),
+          latest_alert AS (
+            SELECT DISTINCT ON (sheep_id) sheep_id, severity, title
+            FROM alerts
+            WHERE is_resolved = false
+            ORDER BY sheep_id, triggered_at DESC
+          )
+          SELECT 
+            s.id as "sheepId",
+            s.tag_number as "tagNumber",
+            s.display_name as "displayName",
+            s.breed,
+            s.monitoring_status as "monitoringStatus",
+            e.name as "enclosureName",
+            d.device_serial as "deviceSerial",
+            d.battery_percentage as "batteryPercentage",
+            d.battery_voltage as "batteryVoltage",
+            COALESCE(d.connectivity_status, 'OFFLINE') as "connectivityStatus",
+            d.last_seen_at as "lastCommunicationTime",
+            d.wifi_rssi as "wifiRssi",
+            la.activity as "currentActivity",
+            la.movement_intensity as "movementIntensity",
+            lt.temperature_celsius as "lastTemperature",
+            lt.is_valid as "temperatureSensorValid",
+            al.severity as "latestAlertSeverity",
+            al.title as "latestAlertTitle"
+          FROM sheep s
+          LEFT JOIN enclosures e ON s.enclosure_id = e.id
+          LEFT JOIN device_assignments da ON s.id = da.sheep_id AND da.is_active = true
+          LEFT JOIN devices d ON da.device_id = d.id
+          LEFT JOIN latest_activity la ON s.id = la.sheep_id
+          LEFT JOIN latest_temp lt ON s.id = lt.sheep_id
+          LEFT JOIN latest_alert al ON s.id = al.sheep_id
+          WHERE ${farmFilter} AND s.is_archived = false
+          ORDER BY s.tag_number ASC, s.display_name ASC
+        `);
+
+        rows = (liveData as any).rows || liveData || [];
+        liveHerdBaseCache.set(cacheKey, { rows, updatedAt: now });
+      }
       // Merge ultra-fresh in-memory telemetry cache (< 0.05ms)
       const enriched = rows.map((row) => {
         const cached = latestSheepLiveCache.get(row.sheepId);
@@ -658,16 +676,60 @@ export const monitoringRoutes: FastifyPluginAsync = async (fastify) => {
         temperatureInsertPromise,
       ]);
 
-      // Persist raw ML-ready dataset row to CSV asynchronously (zero blocking)
-      appendRawDatasetCsv(
-        `${recordDate.toISOString()},${device.deviceSerial},${targetSheep.tagNumber},${seqNum},` +
-        `${normAx.toFixed(4)},${normAy.toFixed(4)},${normAz.toFixed(4)},` +
-        `${rawGx.toFixed(4)},${rawGy.toFixed(4)},${rawGz.toFixed(4)},` +
-        `${accelMagG.toFixed(4)},${gyroMagRad.toFixed(4)},${dynamicMovement.toFixed(4)},` +
-        `${accelStd.toFixed(4)},${gyroStd.toFixed(4)},${jerkGPerSec.toFixed(3)},` +
-        `${pitch.toFixed(2)},${roll.toFixed(2)},${tempC.toFixed(2)},${body.wifiRssi ?? -55},` +
-        `${isFallDetected ? 'DEVICE_FALLEN' : isCollarLostOrOnTable ? 'SENSOR_ON_TABLE' : classifiedActivity},${fallPhase},${Boolean(body.isBuffered)}\n`
-      );
+      // 10a. Ground-Truth ML Dataset Recording (only when user clicked an action button)
+      const activeLabel = getActiveRecordingLabel(device.deviceSerial, targetSheep.tagNumber);
+      if (activeLabel) {
+        incrementRecordingSessionCount();
+        db.execute(sql`
+          INSERT INTO ml_training_samples (
+            device_serial, sheep_tag, ground_truth_label, sequence_number, timestamp,
+            accel_x, accel_y, accel_z, gyro_x, gyro_y, gyro_z,
+            accel_magnitude, gyro_magnitude, movement_intensity,
+            accel_std, gyro_std, jerk_g_s, pitch, roll,
+            temperature_celsius, wifi_rssi
+          ) VALUES (
+            ${device.deviceSerial}, ${targetSheep.tagNumber}, ${activeLabel}, ${seqNum}, ${recordDate},
+            ${normAx}, ${normAy}, ${normAz}, ${rawGx}, ${rawGy}, ${rawGz},
+            ${accelMagG}, ${gyroMagRad}, ${dynamicMovement},
+            ${accelStd}, ${gyroStd}, ${jerkGPerSec}, ${pitch}, ${roll},
+            ${tempC}, ${body.wifiRssi ?? -55}
+          )
+          RETURNING id
+        `).then((res: any) => {
+          const insertedId = res?.rows?.[0]?.id || res?.[0]?.id || `ml_${Date.now()}`;
+          appendSampleToDatasetFile({
+            id: insertedId,
+            timestamp: recordDate,
+            deviceSerial: device.deviceSerial,
+            sheepTag: targetSheep.tagNumber,
+            label: activeLabel,
+            seq: seqNum,
+            ax: normAx,
+            ay: normAy,
+            az: normAz,
+            gx: rawGx,
+            gy: rawGy,
+            gz: rawGz,
+            accelMag: accelMagG,
+            gyroMag: gyroMagRad,
+            dynamicMov: dynamicMovement,
+            accelStd,
+            gyroStd,
+            jerkGPerSec,
+            pitch,
+            roll,
+            tempC,
+            wifiRssi: body.wifiRssi ?? -55,
+          });
+          wsHub.broadcast('dataset.sample_recorded', {
+            id: insertedId,
+            deviceSerial: device.deviceSerial,
+            sheepTag: targetSheep.tagNumber,
+            label: activeLabel,
+            timestamp: recordDate.toISOString(),
+          }, farmId);
+        }).catch((e: any) => console.warn('[ML Sample Insert Warn]', e?.message));
+      }
 
       // 10b. Check and Trigger Collar Detached / Kept on Table Alert (In-Memory Cooldown Cache)
       if (isCollarLostOrOnTable) {
@@ -830,99 +892,5 @@ export const monitoringRoutes: FastifyPluginAsync = async (fastify) => {
 
   fastify.post('/telemetry/push', handleTelemetryPush);
   fastify.post('/push', handleTelemetryPush);
-
-  // GET /api/monitoring/dataset - View saved raw dataset rows (CSV or DB fallback)
-  fastify.get('/dataset', { preHandler: [fastify.authenticate] }, async (request, reply) => {
-    try {
-      const query = request.query as { limit?: string; activity?: string; search?: string };
-      const limit = Math.min(1000, Math.max(10, Number(query.limit || 200)));
-      const activityFilter = (query.activity || '').trim().toUpperCase();
-      const searchFilter = (query.search || '').trim().toLowerCase();
-
-      if (fs.existsSync(DATASET_CSV_PATH)) {
-        const content = await fs.promises.readFile(DATASET_CSV_PATH, 'utf8');
-        const lines = content.trim().split(/\r?\n/);
-        if (lines.length <= 1) {
-          return reply.send({ totalRows: 0, filePath: 'backend/data/raw_telemetry_dataset.csv', rows: [] });
-        }
-        const headers = lines[0].split(',');
-        const dataLines = lines.slice(1).reverse(); // newest first
-
-        const parsed: any[] = [];
-        for (const line of dataLines) {
-          if (!line.trim()) continue;
-          const cols = line.split(',');
-          const row: Record<string, string> = {};
-          headers.forEach((h, i) => { row[h] = cols[i] ?? ''; });
-
-          if (activityFilter && row.activity !== activityFilter) continue;
-          if (searchFilter) {
-            const hay = `${row.device_serial} ${row.sheep_tag} ${row.activity} ${row.timestamp_utc}`.toLowerCase();
-            if (!hay.includes(searchFilter)) continue;
-          }
-          parsed.push(row);
-          if (parsed.length >= limit) break;
-        }
-
-        return reply.send({
-          totalRows: lines.length - 1,
-          filePath: 'backend/data/raw_telemetry_dataset.csv',
-          rows: parsed,
-        });
-      }
-
-      // Fallback to PGlite DB if CSV not yet created
-      const db = getDb();
-      const dbRes: any = await db.execute(sql`
-        SELECT 
-          t.timestamp as timestamp_utc,
-          d.device_serial,
-          s.tag_number as sheep_tag,
-          t.sequence_number as seq,
-          t.accel_x as ax, t.accel_y as ay, t.accel_z as az,
-          t.gyro_x as gx, t.gyro_y as gy, t.gyro_z as gz,
-          t.accel_magnitude as accel_mag_g,
-          t.gyro_magnitude as gyro_mag_rad,
-          t.movement_intensity as dynamic_mov,
-          t.pitch as pitch_deg,
-          t.roll as roll_deg,
-          t.temperature_celsius as temp_c,
-          t.wifi_rssi as wifi_rssi,
-          COALESCE((SELECT activity FROM activity_records WHERE sheep_id = t.sheep_id AND timestamp = t.timestamp LIMIT 1), 'RESTING') as activity,
-          'NONE' as fall_phase,
-          t.is_buffered as is_buffered
-        FROM telemetry t
-        LEFT JOIN devices d ON t.device_id = d.id
-        LEFT JOIN sheep s ON t.sheep_id = s.id
-        ORDER BY t.timestamp DESC
-        LIMIT ${limit}
-      `);
-      const rows = (dbRes as any).rows || dbRes || [];
-      return reply.send({
-        totalRows: rows.length,
-        filePath: 'backend/data/pglite (telemetry table)',
-        rows,
-      });
-    } catch (err: any) {
-      console.error('[Dataset Read Error]', err);
-      return reply.send({ totalRows: 0, filePath: 'backend/data/raw_telemetry_dataset.csv', rows: [] });
-    }
-  });
-
-  // GET /api/monitoring/dataset/download - Download full raw CSV dataset
-  fastify.get('/dataset/download', async (_request, reply) => {
-    if (!fs.existsSync(DATASET_CSV_PATH)) {
-      const header = 'timestamp_utc,device_serial,sheep_tag,seq,ax,ay,az,gx,gy,gz,accel_mag_g,gyro_mag_rad,dynamic_mov,accel_std,gyro_std,jerk_g_s,pitch_deg,roll_deg,temp_c,wifi_rssi,activity,fall_phase,is_buffered\n';
-      return reply
-        .header('Content-Type', 'text/csv')
-        .header('Content-Disposition', 'attachment; filename="kuristra_telemetry_dataset.csv"')
-        .send(header);
-    }
-    const csv = await fs.promises.readFile(DATASET_CSV_PATH, 'utf8');
-    return reply
-      .header('Content-Type', 'text/csv')
-      .header('Content-Disposition', 'attachment; filename="kuristra_telemetry_dataset.csv"')
-      .send(csv);
-  });
 };
 

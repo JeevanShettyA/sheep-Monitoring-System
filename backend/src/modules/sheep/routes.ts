@@ -181,6 +181,112 @@ export const sheepRoutes: FastifyPluginAsync = async (fastify) => {
     });
   });
 
+  // GET /api/sheep/:id/monthly-analysis - Day-by-day full month breakdown for circular radial analysis
+  fastify.get('/:id/monthly-analysis', { preHandler: [fastify.authenticate] }, async (request, reply) => {
+    try {
+      const { id } = request.params as { id: string };
+      const q = request.query as { year?: string; month?: string };
+      const now = new Date();
+      const year = Number(q.year) || now.getUTCFullYear();
+      const month = Number(q.month) || (now.getUTCMonth() + 1); // 1-12
+
+      const startDate = new Date(Date.UTC(year, month - 1, 1, 0, 0, 0));
+      const endDate = new Date(Date.UTC(year, month, 1, 0, 0, 0));
+      const daysInMonth = new Date(Date.UTC(year, month, 0)).getUTCDate();
+
+      const db = getDb();
+
+      const actRes: any = await db.execute(sql`
+        SELECT
+          EXTRACT(DAY FROM timestamp)::int as day,
+          activity,
+          COUNT(*)::int as count
+        FROM activity_records
+        WHERE sheep_id = ${id} AND timestamp >= ${startDate} AND timestamp < ${endDate}
+        GROUP BY EXTRACT(DAY FROM timestamp)::int, activity
+      `);
+      const actRows: any[] = (actRes as any).rows || actRes || [];
+
+      const tempRes: any = await db.execute(sql`
+        SELECT
+          EXTRACT(DAY FROM timestamp)::int as day,
+          ROUND(AVG(temperature_celsius)::numeric, 2)::float as "avgTemp"
+        FROM temperature_records
+        WHERE sheep_id = ${id} AND timestamp >= ${startDate} AND timestamp < ${endDate} AND is_valid = true
+        GROUP BY EXTRACT(DAY FROM timestamp)::int
+      `);
+      const tempRows: any[] = (tempRes as any).rows || tempRes || [];
+
+      const alertRes: any = await db.execute(sql`
+        SELECT
+          EXTRACT(DAY FROM triggered_at)::int as day,
+          COUNT(*)::int as count
+        FROM alerts
+        WHERE sheep_id = ${id} AND triggered_at >= ${startDate} AND triggered_at < ${endDate}
+        GROUP BY EXTRACT(DAY FROM triggered_at)::int
+      `);
+      const alertRows: any[] = (alertRes as any).rows || alertRes || [];
+
+      const tempByDay = new Map<number, number>();
+      tempRows.forEach((r) => tempByDay.set(Number(r.day), Number(r.avgTemp)));
+
+      const alertsByDay = new Map<number, number>();
+      alertRows.forEach((r) => alertsByDay.set(Number(r.day), Number(r.count)));
+
+      const actByDay = new Map<number, Record<string, number>>();
+      const monthActivityTotals: Record<string, number> = {};
+
+      actRows.forEach((r) => {
+        const d = Number(r.day);
+        const c = Number(r.count);
+        if (!actByDay.has(d)) actByDay.set(d, {});
+        actByDay.get(d)![r.activity] = c;
+        monthActivityTotals[r.activity] = (monthActivityTotals[r.activity] || 0) + c;
+      });
+
+      const days = [];
+      let totalMonthSamples = 0;
+      let activeDays = 0;
+
+      for (let d = 1; d <= daysInMonth; d++) {
+        const activities = actByDay.get(d) || {};
+        const entries = Object.entries(activities).sort((a, b) => b[1] - a[1]);
+        const dayTotal = entries.reduce((sum, [, c]) => sum + c, 0);
+        if (dayTotal > 0) activeDays++;
+        totalMonthSamples += dayTotal;
+
+        const dateStr = `${year}-${String(month).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+        days.push({
+          day: d,
+          date: dateStr,
+          totalSamples: dayTotal,
+          dominantActivity: entries[0]?.[0] || null,
+          avgTemp: tempByDay.get(d) ?? null,
+          alertCount: alertsByDay.get(d) || 0,
+          activities,
+        });
+      }
+
+      const sortedMonthActivities = Object.entries(monthActivityTotals)
+        .sort((a, b) => b[1] - a[1])
+        .map(([activity, count]) => ({ activity, count }));
+
+      return reply.send({
+        year,
+        month,
+        daysInMonth,
+        totalSamples: totalMonthSamples,
+        activeDays,
+        dominantActivity: sortedMonthActivities[0]?.activity || null,
+        activityTotals: sortedMonthActivities,
+        days,
+      });
+    } catch (err: any) {
+      console.error('[Monthly Analysis Error]', err?.message);
+      return reply.status(500).send({ error: 'Failed to load monthly analysis' });
+    }
+  });
+
   // POST /api/sheep - Register Sheep
   fastify.post('/', { preHandler: [fastify.authorize(['SUPER_ADMIN', 'FARM_ADMIN', 'FARM_MANAGER'])] }, async (request, reply) => {
     const body = sheepCreateSchema.parse(request.body);

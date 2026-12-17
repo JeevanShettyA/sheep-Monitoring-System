@@ -9,6 +9,17 @@ export default defineConfig({
             '@': path.resolve(__dirname, './src'),
         },
     },
+    build: {
+        rollupOptions: {
+            output: {
+                manualChunks: {
+                    'react-vendor': ['react', 'react-dom', 'react-router-dom', '@tanstack/react-query'],
+                    'charts-vendor': ['recharts'],
+                    'icons-vendor': ['lucide-react'],
+                },
+            },
+        },
+    },
     server: {
         port: 5173,
         host: '0.0.0.0', // Support mobile hotspot access

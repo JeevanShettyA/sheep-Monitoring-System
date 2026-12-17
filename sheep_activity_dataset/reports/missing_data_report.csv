@@ -1,2 +1,0 @@
-sheep_id,session_id,sensor_modality,expected_samples,actual_samples,missing_samples,packet_loss_percentage,max_gap_duration_seconds,status
-

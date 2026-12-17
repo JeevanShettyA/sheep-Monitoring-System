@@ -51,7 +51,7 @@ async function request<T>(endpoint: string, options: RequestInit = {}): Promise<
   }
 
   const headers: Record<string, string> = {
-    'Content-Type': 'application/json',
+    ...(options.body !== undefined ? { 'Content-Type': 'application/json' } : {}),
     ...(options.headers as Record<string, string> || {}),
   };
 
@@ -117,6 +117,8 @@ export const api = {
     return request<{ data: any[]; pagination: any }>(`/sheep?${qs}`);
   },
   getSheep: (id: string) => request<any>(`/sheep/${id}`),
+  getSheepMonthlyAnalysis: (id: string, year: number, month: number) =>
+    request<any>(`/sheep/${id}/monthly-analysis?year=${year}&month=${month}`),
   createSheep: (data: any) => request('/sheep', { method: 'POST', body: JSON.stringify(data) }),
   updateSheep: (id: string, data: any) => request(`/sheep/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
   deleteSheep: (id: string) => request(`/sheep/${id}`, { method: 'DELETE' }),
@@ -219,14 +221,36 @@ export const api = {
   },
   markNotificationRead: (id: string) => request(`/notifications/${id}/read`, { method: 'POST' }),
 
-  // Raw Dataset Viewer
-  getDataset: (params: { limit?: number; activity?: string; search?: string } = {}) => {
+  // ML Training Dataset Recording Studio
+  getRecordingState: () =>
+    request<{ isRecording: boolean; label: string; target: string; startedAt: string | null; sessionCount: number }>(
+      '/dataset/recording'
+    ),
+  setRecordingState: (data: { isRecording?: boolean; label?: string; target?: string }) =>
+    request<{ isRecording: boolean; label: string; target: string; startedAt: string | null; sessionCount: number }>(
+      '/dataset/recording',
+      { method: 'POST', body: JSON.stringify(data) }
+    ),
+  getDatasetSamples: (params: { label?: string; limit?: number } = {}) => {
     const p: Record<string, string> = {};
+    if (params.label) p.label = params.label;
     if (params.limit) p.limit = String(params.limit);
-    if (params.activity) p.activity = params.activity;
-    if (params.search) p.search = params.search;
     const qs = new URLSearchParams(p).toString();
-    return request<{ totalRows: number; filePath: string; rows: any[] }>(`/monitoring/dataset?${qs}`);
+    return request<{ totalSamples: number; labelCounts: { label: string; count: number }[]; recordingState: any; filePath?: string; rows: any[] }>(
+      `/dataset/samples?${qs}`
+    );
+  },
+  deleteDatasetSample: (id: string) =>
+    request<{ success: boolean; deletedId: string }>(`/dataset/samples/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  saveDatasetFile: () =>
+    request<{ success: boolean; totalSamples: number; filePath: string; file?: any }>('/dataset/save', { method: 'POST', body: JSON.stringify({}) }),
+  getSavedDatasetFiles: () =>
+    request<{ id: string; fileName: string; filePath: string; totalRows: number; labelSummary: string; createdAt: string }[]>('/dataset/files'),
+  deleteSavedDatasetFile: (id: string) =>
+    request<{ success: boolean }>(`/dataset/files/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  clearDatasetSamples: (label?: string) => {
+    const qs = label ? `?label=${encodeURIComponent(label)}` : '';
+    return request<{ success: boolean }>(`/dataset/samples${qs}`, { method: 'DELETE' });
   },
 };
 

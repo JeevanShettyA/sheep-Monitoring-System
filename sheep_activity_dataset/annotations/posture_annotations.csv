@@ -1,2 +1,0 @@
-sheep_id,session_id,start_time_utc,end_time_utc,duration_seconds,posture,confidence,observer_id,video_file,video_start_frame,video_end_frame,notes
-

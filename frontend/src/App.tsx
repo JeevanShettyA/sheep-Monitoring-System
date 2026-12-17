@@ -9,7 +9,7 @@ import { LiveMonitoring } from './pages/LiveMonitoring.js';
 import { SheepManagement } from './pages/SheepManagement.js';
 import { SheepDetail } from './pages/SheepDetail.js';
 import { HealthAlerts } from './pages/HealthAlerts.js';
-import { DatasetViewer } from './pages/DatasetViewer.js';
+import { DatasetStudio } from './pages/DatasetStudio.js';
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -33,7 +33,7 @@ export function App() {
               <Route path="sheep" element={<SheepManagement />} />
               <Route path="sheep/:id" element={<SheepDetail />} />
               <Route path="alerts" element={<HealthAlerts />} />
-              <Route path="dataset" element={<DatasetViewer />} />
+              <Route path="dataset" element={<DatasetStudio />} />
               <Route path="*" element={<Navigate to="/" replace />} />
             </Route>
           </Routes>

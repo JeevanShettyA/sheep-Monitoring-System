@@ -4,6 +4,7 @@ import { PGlite } from '@electric-sql/pglite';
 import pg from 'pg';
 import path from 'path';
 import fs from 'fs';
+import os from 'os';
 import { env } from '../config/env.js';
 import * as schema from './schema.js';
 
@@ -31,12 +32,11 @@ export async function initDatabase() {
     await pgliteInstance.waitReady;
     dbInstance = drizzlePglite(pgliteInstance, { schema });
   } else {
-    // Embedded PGlite mode (zero external database dependency, persistent local dev)
-    const dataDir = path.resolve(process.cwd(), 'data', 'pglite');
+    // Embedded PGlite stored outside OneDrive (in LOCALAPPDATA) so OneDrive never locks pg_initdb
+    const dataDir = path.join(process.env.LOCALAPPDATA || os.tmpdir(), 'kuristra-pglite');
     if (!fs.existsSync(dataDir)) {
       fs.mkdirSync(dataDir, { recursive: true });
     }
-    // Clear stale PGlite lock files left behind by hard kills/restarts
     for (const lockFile of ['postmaster.pid', '.s.PGSQL.5432.lock.out']) {
       const lockPath = path.join(dataDir, lockFile);
       if (fs.existsSync(lockPath)) {
@@ -48,15 +48,15 @@ export async function initDatabase() {
       pgliteInstance = new PGlite(dataDir);
       await pgliteInstance.waitReady;
     } catch (pgErr) {
-      const backupDir = `${dataDir}_backup_${Date.now()}`;
-      console.warn(`[Database Warning] PGlite dir corrupted/locked, backing up to ${backupDir} and reinitializing cleanly.`);
-      try { fs.renameSync(dataDir, backupDir); } catch {}
-      fs.mkdirSync(dataDir, { recursive: true });
-      pgliteInstance = new PGlite(dataDir);
+      console.warn('[Database Warning] Disk PGlite locked, falling back to in-memory PGlite.');
+      pgliteInstance = new PGlite();
       await pgliteInstance.waitReady;
     }
     dbInstance = drizzlePglite(pgliteInstance, { schema });
-    console.log('[Database] Embedded PGlite engine ready.');
+    try {
+      await pgliteInstance.exec('SET synchronous_commit = off;');
+    } catch {}
+    console.log('[Database] Embedded PGlite engine ready (high-throughput mode).');
   }
 
   return dbInstance;

@@ -21,11 +21,12 @@ import { historyRoutes } from './modules/history/routes.js';
 import { reportRoutes } from './modules/reports/routes.js';
 import { settingsRoutes } from './modules/settings/routes.js';
 import { notificationRoutes } from './modules/notifications/routes.js';
+import { datasetRoutes } from './modules/dataset/routes.js';
 
 export async function buildApp(): Promise<FastifyInstance> {
   const app = fastify({
     logger: {
-      level: env.NODE_ENV === 'test' ? 'silent' : 'info',
+      level: env.NODE_ENV === 'test' ? 'silent' : 'warn',
     },
   });
 
@@ -111,6 +112,7 @@ export async function buildApp(): Promise<FastifyInstance> {
   await app.register(reportRoutes, { prefix: '/api/reports' });
   await app.register(settingsRoutes, { prefix: '/api/settings' });
   await app.register(notificationRoutes, { prefix: '/api/notifications' });
+  await app.register(datasetRoutes, { prefix: '/api/dataset' });
 
   return app;
 }

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../api/client.js';
 import { useAuth } from '../context/AuthContext.js';
@@ -67,24 +67,13 @@ export const Overview: React.FC = () => {
     refetchInterval: 5000,
   });
 
-  const [showDataset, setShowDataset] = useState(false);
-
-  const { data: datasetData, isLoading: isDatasetLoading } = useQuery({
-    queryKey: ['dataset-viewer', 200],
-    queryFn: () => api.getDataset({ limit: 200 }),
-    enabled: showDataset,
-    refetchInterval: 4000,
-  });
-
   if (isLoading) {
     return (
       <div className="flex items-center justify-center h-96">
-        <div className="animate-spin rounded-full h-10 w-10 border-b-2 border-[#223A5E]"></div>
+        <div className="animate-spin rounded-full h-10 w-10 border-b-2 border-amber-400"></div>
       </div>
     );
   }
-
-  const storageFormat = localStorage.getItem('sheep_storageFormat') || 'csv';
 
   const summary = data?.summary || {
     totalSheep: 0,
@@ -102,7 +91,8 @@ export const Overview: React.FC = () => {
   }));
 
   const tempTrends = data?.temperatureTrends || [];
-  const hasSensors = tempTrends.length > 0 || activityData.length > 0;
+  const activityTrends = data?.activityTrends || [];
+  const hasSensors = tempTrends.length > 0 || activityData.length > 0 || activityTrends.length > 0;
 
   return (
     <div className="space-y-6">
@@ -257,97 +247,7 @@ export const Overview: React.FC = () => {
         </div>
       </div>
 
-  {/* Storage & Add Options */}
-  <div className="hidden lg:block lg:w-1/4">
-    <div className="glass-panel rounded-2xl p-4 mb-4">
-      <h3 className="font-extrabold text-sm text-white mb-3">Data Storage Options</h3>
-      <div className="grid grid-cols-2 gap-2">
-        <div>
-          <select
-            value={storageFormat}
-            onChange={(e) => {
-              localStorage.setItem('sheep_storageFormat', e.target.value);
-              setShowDataset(false);
-              setShowDataset(true);
-            }}
-            className="w-full px-3 py-2 rounded-xl text-xs glass-input font-semibold"
-          >
-            <option value="csv">CSV File</option>
-            <option value="db">PGlite Database</option>
-          </select>
-        </div>
-        <div>
-          <select
-            className="w-full px-3 py-2 rounded-xl text-xs glass-input font-semibold"
-          >
-            <option>Auto-save Interval</option>
-            <option value="1s">1 second</option>
-            <option value="5s">5 seconds</option>
-            <option value="10s">10 seconds</option>
-            <option value="30s">30 seconds</option>
-          </select>
-        </div>
-      </div>
-      <button
-        onClick={() => {
-          // Trigger manual data save/export
-          window.location.href = '/api/monitoring/dataset/download';
-        }}
-        className="sunset-btn px-4 py-2 rounded-xl text-xs flex items-center gap-1.5 mt-3 w-full"
-      >
-        <Download className="w-3.5 h-3.5" /> Save Dataset
-      </button>
-    </div>
-  </div>
-
-  {/* Mobile-full storage options */}
-  <div className="lg:hidden">
-    <div className="glass-panel rounded-2xl p-4 mb-4">
-      <h3 className="font-extrabold text-sm text-white">Data Storage Options</h3>
-      <select
-        value={storageFormat}
-        onChange={(e) => {
-          localStorage.setItem('sheep_storageFormat', e.target.value);
-        }}
-        className="w-full px-3 py-2 rounded-xl text-xs glass-input font-semibold mb-3"
-      >
-        <option value="csv">CSV File</option>
-        <option value="db">PGlite Database</option>
-      </select>
-      <button
-        onClick={() => {
-          window.location.href = '/api/monitoring/dataset/download';
-        }}
-        className="sunset-btn px-4 py-2 rounded-xl text-xs w-full"
-      >
-        <Download className="w-3.5 h-3.5" /> Save Dataset
-      </button>
-    </div>
-  </div>
-
-  {/* Show toggle for mobile */}
-  {showDataset ? (
-    <div className="lg:hidden mt-3">
-      <button
-        onClick={() => setShowDataset(false)}
-        className="w-full justify-center items-center text-sm text-slate-400 hover:text-white transition flex items-center gap-2"
-      >
-        <Search className="w-3.5 h-3.5" /> Hide Dataset
-      </button>
-    </div>
-  )
-  : (
-    <div className="lg:hidden mt-3">
-      <button
-        onClick={() => setShowDataset(true)}
-        className="w-full justify-center items-center text-sm text-slate-400 hover:text-white transition flex items-center gap-2"
-      >
-        <Database className="w-3.5 h-3.5" /> View Dataset
-      </button>
-    </div>
-  )}))
-
-  {/* CHARTS ROW WITH AUTHENTIC EMPTY STATES */}
+      {/* CHARTS ROW WITH AUTHENTIC EMPTY STATES */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         {/* Activity Distribution */}
         <div className="glass-panel p-6 rounded-2xl flex flex-col">
@@ -440,6 +340,54 @@ export const Overview: React.FC = () => {
               </div>
             )}
           </div>
+        </div>
+      </div>
+
+      {/* 24-HOUR HERD ACTIVITY TREND (MATCHING AREA CHART) */}
+      <div className="glass-panel p-6 rounded-2xl flex flex-col">
+        <div className="flex items-center justify-between mb-2">
+          <div>
+            <h3 className="font-extrabold text-sm text-white">24-Hour Herd Activity Trend (Intensity)</h3>
+            <p className="text-[11px] text-slate-400">ICM-20948 dynamic movement intensity &amp; motion envelope</p>
+          </div>
+          <span className="px-2.5 py-0.5 rounded-lg text-[10px] bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 font-bold font-mono">
+            IMU KINEMATIC
+          </span>
+        </div>
+
+        <div className="h-64 flex-1 flex items-center justify-center">
+          {activityTrends.length > 0 ? (
+            <ResponsiveContainer width="100%" height="100%">
+              <AreaChart data={activityTrends} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
+                <defs>
+                  <linearGradient id="overviewActivityGrad" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="5%" stopColor="#10b981" stopOpacity={0.45} />
+                    <stop offset="95%" stopColor="#10b981" stopOpacity={0.0} />
+                  </linearGradient>
+                </defs>
+                <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="rgba(255,255,255,0.08)" />
+                <XAxis dataKey="time" tick={{ fontSize: 10, fill: '#94a3b8' }} />
+                <YAxis domain={['auto', 'auto']} tick={{ fontSize: 10, fill: '#94a3b8' }} />
+                <RechartsTooltip content={<CustomChartTooltip />} />
+                <Area
+                  type="monotone"
+                  dataKey="avgIntensity"
+                  stroke="#34d399"
+                  strokeWidth={2.5}
+                  fillOpacity={1}
+                  fill="url(#overviewActivityGrad)"
+                  name="Movement Intensity (g)"
+                />
+              </AreaChart>
+            </ResponsiveContainer>
+          ) : (
+            <div className="text-center p-6 text-xs text-slate-400">
+              <p className="font-semibold text-slate-300 mb-1">No Activity Trend Recorded Yet</p>
+              <p className="text-[11px] max-w-sm leading-relaxed">
+                ICM-20948 movement intensity will graph automatically once wearable collars begin reporting.
+              </p>
+            </div>
+          )}
         </div>
       </div>
 
@@ -562,127 +510,3 @@ export const Overview: React.FC = () => {
     </div>
   );
 };
-
- {/* Dataset Toggle */}
- {showDataset ? (
-   <div className="lg:hidden mt-3">
-     <button
-       onClick={() => setShowDataset(false)}
-       className="w-full justify-center items-center text-sm text-slate-400 hover:text-white transition flex items-center gap-2"
-     >
-       <Search className="w-3.5 h-3.5" /> Hide Dataset
-     </button>
-   </div>
- )
- : (
-   <div className="lg:hidden mt-3">
-     <button
-       onClick={() => setShowDataset(true)}
-       className="w-full justify-center items-center text-sm text-slate-400 hover:text-white transition flex items-center gap-2"
-     >
-       <Database className="w-3.5 h-3.5" /> View Dataset
-     </button>
-   </div>
- )}
-
- {showDataset && (
-   <div className="lg:block lg:w-1/4">
-     <div className="glass-panel rounded-2xl p-5">
-       <div className="flex items-center justify-between mb-3">
-         <div>
-           <h3 className="font-extrabold text-sm text-white">Raw Telemetry Dataset</h3>
-           <p className="text-[10px] text-slate-400">Saved CSV rows & DB fallback</p>
-         </div>
-         <button
-           onClick={() => setShowDataset(false)}
-           className="text-[10px] text-slate-400 font-medium hover:text-white transition"
-         >
-           <Search className="w-3.5 h-3.5" /> Close
-         </button>
-       </div>
-       <div className="grid grid-cols-2 gap-3 mb-4">
-         <div>
-           <select
-             className="w-full px-3 py-2 rounded-xl text-xs glass-input font-semibold"
-           >
-             <option value="">All Activities</option>
-             <option value="SENSOR_ON_TABLE">SENSOR_ON_TABLE</option>
-             <option value="DEVICE_FALLEN">DEVICE_FALLEN</option>
-             <option value="GRAZING">GRAZING</option>
-             <option value="WALKING">WALKING</option>
-             <option value="RUNNING">RUNNING</option>
-             <option value="STANDING">STANDING</option>
-             <option value="LYING">LYING</option>
-             <option value="RESTING">RESTING</option>
-             <option value="SCRATCHING">SCRATCHING</option>
-           </select>
-         </div>
-         <div>
-           <select
-             className="w-full px-3 py-2 rounded-xl text-xs glass-input font-semibold"
-           >
-             <option value={200}>Latest 200</option>
-             <option value={500}>Latest 500</option>
-             <option value={1000}>Latest 1000</option>
-           </select>
-         </div>
-       </div>
-       <div className="overflow-x-auto rounded-border">
-         <table className="w-full text-left text-[9px] font-mono whitespace-nowrap">
-           <thead className="bg-[#0b101b]/90 text-slate-400 uppercase text-[8px] font-bold border-b border-white/10">
-             <tr>
-               <th className="py-2 px-3">Timestamp</th>
-               <th className="py-2 px-3">Device</th>
-               <th className="py-2 px-3">Tag</th>
-               <th className="py-2 px-3">Seq</th>
-               <th className="py-2 px-3">Activity</th>
-             </tr>
-           </thead>
-           <tbody className="divide-y divide-white/5">
-             {isDatasetLoading ? (
-               <tr>
-                 <td colSpan={5} className="py-6 text-center text-slate-400">
-                   Loading dataset...
-                 </td>
-               </tr>
-             ) : datasetData?.rows?.length === 0 ? (
-               <tr>
-                 <td colSpan={5} className="py-6 text-center text-slate-400">
-                   No dataset rows saved yet. Connect your ESP32 to start recording samples.
-                 </td>
-               </tr>
-             ) : datasetData?.rows.map((r: any, idx: number) => (
-               <tr key={`${r.timestamp_utc}_${r.seq}_${idx}`} className="hover:bg-white/[0.04] transition">
-                 <td className="py-2 px-3 text-slate-400">{r.timestamp_utc}</td>
-                 <td className="py-2 px-3 text-slate-300">{r.device_serial}</td>
-                 <td className="py-2 px-3 font-bold text-amber-300">{r.sheep_tag}</td>
-                 <td className="py-2 px-3 text-slate-400">{r.seq}</td>
-                 <td className="py-2 px-3">
-                   <span
-                     className={`px-2 py-0.5 rounded text-[8px] font-bold border ${r.activity === 'DEVICE_FALLEN' ? 'bg-red-500/20 text-red-300 border-red-500/35' : r.activity === 'SENSOR_ON_TABLE' ? 'bg-amber-500/20 text-amber-300 border-amber-500/35' : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'}`}
-                   >
-                     {r.activity}
-                   </span>
-                 </td>
-               </tr>
-             ))}
-           </tbody>
-         </table>
-       </div>
-       <div className="mt-4 pt-4 border-t border-white/10 text-[9px] text-slate-500">
-         <span>{datasetData?.totalRows ?? 0} saved samples</span>
-         <a
-           href="/api/monitoring/dataset/download"
-           download="kuristra_telemetry_dataset.csv"
-           className="font-medium text-emerald-400 hover:text-emerald-300 transition"
-         >
-           Download CSV
-         </a>
-       </div>
-     </div>
-   </div>
- )}
-  </div>
-)
-
-  const summary = data?.summary || {
